@@ -23,6 +23,12 @@ from requests.admission import admit
 from requests.http_api import build_claim_handler
 from requests.ledger import init_claims
 from requests.pending import claim_read, list_open_claims, refresh_claim
+from requests.substitution import (
+    approve as approve_substitution,
+    init_substitutions,
+    read_substitution_for_claim,
+    substitution_document,
+)
 
 
 @contextmanager
@@ -99,18 +105,44 @@ class _Application:
         with self._field_evidence() as db, transaction(db):
             return read_version_takes(db, version_id)
 
+    def claim_evidence(self, claim):
+        if self.observe('before_claim_evidence', claim.request_id):
+            raise EvidenceUnavailable('Claim evidence temporarily unavailable')
+        with self._field_evidence() as db:
+            histories = read_version_takes(db, claim.window.version_id)
+        with self.ledger() as ledger:
+            substitution = read_substitution_for_claim(ledger, claim.request_id)
+        if substitution is not None:
+            with self._field_evidence() as db:
+                histories = histories + read_version_takes(db, substitution.replacement.version_id)
+        return histories, substitution
+
     def admit_claim(self, request_id, version_id, first, last):
         with self.library() as library:
             claim = admit(library, self.ledger, self.register_boundary, request_id, version_id, first, last)
-        return refresh_claim(self.ledger, self.version_history, claim)
+        return refresh_claim(self.ledger, self.claim_evidence, claim)
 
     def read_claim(self, request_id):
-        return claim_read(self.ledger, self.register_boundary, self.version_history, request_id)
+        return claim_read(self.ledger, self.register_boundary, self.claim_evidence, request_id)
 
     def open_claims(self, session_id):
         with self.library() as library:
             return list_open_claims(library, self.ledger, self.register_boundary,
-                                    self.version_history, session_id)
+                                    self.claim_evidence, session_id)
+
+    def substitution(self, claim_id, approval_id, version_id, first, last):
+        def guard():
+            return self.observe('before_substitution', approval_id)
+        substitution = approve_substitution(
+            self.library, self.field, self.ledger, claim_id, approval_id,
+            version_id, first, last, guard=guard)
+        return substitution_document(substitution)
+
+    def close_archive(self, session_id, request_id):
+        from handover.close import archive
+        with self.library() as library, self.field() as field, self.ledger() as ledger:
+            return archive(library, field, ledger, session_id, request_id,
+                           guard=lambda: self.observe('before_archive', request_id))
 
 
 def initialize_data(directory):
@@ -123,7 +155,7 @@ def initialize_data(directory):
         for initialize in (init_takes, init_deck, init_actuals, init_stops, init_boundaries):
             initialize(db)
     with app.ledger() as db:
-        for initialize in (init_claims, init_archives):
+        for initialize in (init_claims, init_substitutions, init_archives):
             initialize(db)
 
 

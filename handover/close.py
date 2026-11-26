@@ -37,7 +37,7 @@ def find_closed_archive(db, request_id):
     return None if row is None else decode_archive(row)
 
 
-def archive(library, field, ledger, session_id, request_id):
+def archive(library, field, ledger, session_id, request_id, guard=None):
     session_id, request_id = token(session_id), token(request_id)
     with transaction(ledger, write=True):
         original = find_closed_archive(ledger, request_id)
@@ -45,6 +45,10 @@ def archive(library, field, ledger, session_id, request_id):
             if original.session_id != session_id:
                 raise BusinessError(409, 'request_conflict')
             return original
+        # New handover pieces must not be signed while evidence is unreadable.
+        if guard is not None and guard():
+            from museum_support import EvidenceUnavailable
+            raise EvidenceUnavailable('Field evidence temporarily unavailable')
         # Hold the request ledger stable while taking a single field read snapshot.
         with transaction(field):
             if current_take(field) is not None:

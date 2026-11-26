@@ -10,6 +10,8 @@ class Settlement:
     request_id: str
     take_id: int
     actual_ids: tuple[int, ...]
+    substitution_id: str | None = None
+    actual_version_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -33,23 +35,28 @@ def init_claims(db):
         CREATE TABLE IF NOT EXISTS settlements (
             request_id TEXT PRIMARY KEY REFERENCES claims (request_id),
             take_id INTEGER NOT NULL,
-            actual_ids TEXT NOT NULL
+            actual_ids TEXT NOT NULL,
+            substitution_id TEXT,
+            actual_version_id TEXT
         );
     ''')
 
 
 _CLAIM_QUERY = '''
     SELECT c.request_id, c.version_id, c.first, c.last, c.admitted_after,
-           s.take_id, s.actual_ids
+           s.take_id, s.actual_ids, s.substitution_id, s.actual_version_id
     FROM claims AS c LEFT JOIN settlements AS s USING (request_id)
 '''
 
 
 def _decode_claim(row):
-    request_id, version_id, first, last, admitted_after, take_id, actual_ids = row
+    request_id, version_id, first, last, admitted_after, take_id, actual_ids, \
+        substitution_id, actual_version_id = row
     settlement = None
     if take_id is not None:
-        settlement = Settlement(request_id, take_id, tuple(json.loads(actual_ids)))
+        settlement = Settlement(request_id, take_id, tuple(json.loads(actual_ids)),
+                                substitution_id,
+                                None if actual_version_id is None else int(actual_version_id))
     return Claim(request_id, ClaimWindow(version_id, int(first), int(last)),
                  admitted_after, settlement)
 
@@ -89,7 +96,11 @@ def scan_version_claims(db, version_id):
 
 def save_settlement(db, result):
     db.execute('''
-        INSERT INTO settlements (request_id, take_id, actual_ids) VALUES (?, ?, ?)
+        INSERT INTO settlements (request_id, take_id, actual_ids, substitution_id,
+                                 actual_version_id)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (request_id) DO NOTHING
-    ''', (result.request_id, result.take_id, json.dumps(result.actual_ids)))
+    ''', (result.request_id, result.take_id, json.dumps(result.actual_ids),
+          result.substitution_id,
+          None if result.actual_version_id is None else str(result.actual_version_id)))
     return read_claim(db, result.request_id)

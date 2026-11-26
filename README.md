@@ -30,6 +30,7 @@ python3 -B demo.py
 | `POST /takes/{take_id}/stop` | `request_id` | `aborted` 结局及已实播数量 |
 | `GET /takes/{take_id}` | | `take` 及有序 `plays` |
 | `POST /claims` | `request_id`, `version_id`, `first`, `last` | 补听请求当前结果 |
+| `POST /claims/{id}/substitution` | `request_id`, `version_id`, `first`, `last` | 换版批准单及批准时实播前沿 |
 | `GET /claims/{request_id}` | | 按原号恢复并复领补听结果 |
 | `GET /sessions/{session_id}/claims/open` | | 此场次固定版的待补和待核请求 |
 | `POST /archives` | `session_id`, `request_id` | 原交班件及固定 `facts` |
@@ -40,6 +41,8 @@ python3 -B demo.py
 现场遍状态为 `playing`、`finished` 或 `aborted`。开遍、推进与中止支持各自的原号复领。开遍复领的身份固定，现场现状通过遍查询获取。中止针对指定遍，保留已播历史。末段完成即释放声道。请求接收或取到播放单只表示准备，成功持久提交的实播才计入覆盖。
 
 补听 `status` 为 `pending`（待补）、`pending_review`（待核）或 `settled`（已结清）。`settlement` 在未结时为 `null`，结清时含 `request_id`、`take_id` 和有序 `actual_ids`。正式受理先于目标首段实播并且同一遍实际播全闭合窗时结清，无需等该遍结束。已开始的遍仍可满足尚未实播首段的请求，中止后的未结单可在下一遍重新核对。待核按原号查询或同参提交可继续办理。实播、结清和交班各有原号可复查。
+
+换版批准见 `SUBSTITUTION.md`：`POST /claims/{id}/substitution` 的路径 `id` 是补听原号，请求体的 `request_id` 是批准号。两张窗口须逐段齐全且半开帧区间并集（含窗内留白）完全一致，两版还须同 `recording_id`、同 `source`、同 `total_frames`。每张正式受理的未结单至多一个替代窗；同批准号同参复领返回原批准单，异参、另号或原版批准前已播齐返回 409，未正式受理返回 409，原号或版号不存在返回 404，同版、缺段或同源覆盖校验失败返回 400。未成功提交的批准不生效。替代版目标首段实播号须大于批准单的 `after_actual_id`，原版与替代版各在同一遍内依序播全目标窗，以目标末段实际提交先者结清。新版胜出时 `settlement` 追加 `substitution_id` 与 `actual_version_id`；原版胜出沿用原格式，查单与交班仍保留原号、原窗和原版 `release`，跨版实播按所属版解释源帧。证据暂不可读时查单可显示 `pending_review` 或返回 503，新交班返回 503。
 
 交班按场次列遍，按固定版列请求并附实播出处；同版的其他场次实播可以出现在结清出处中，其遍次仍归所属场次。空实播的在播遍也占用声道，必须完成或中止后才能取得新件。原交班请求可复领既成件。
 

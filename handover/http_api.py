@@ -3,7 +3,6 @@ from dataclasses import asdict
 from catalog.intake import register_draft
 from catalog.lookup import read_release, read_segment
 from catalog.release import release
-from handover.close import archive
 from handover.retrieve import archive_read
 from museum_support import Reply, path_integer
 from program.issue import program_issue
@@ -36,9 +35,7 @@ class DeskHttpHandler:
             case 'GET', ('lineups', lineup_id):
                 return Reply(asdict(app.lineup(path_integer(lineup_id))))
             case 'POST', ('archives',):
-                with app.library() as library, app.field() as field, app.ledger() as ledger:
-                    return Reply(asdict(archive(library, field, ledger,
-                                                body.get('session_id'), body.get('request_id'))))
+                return Reply(asdict(app.close_archive(body.get('session_id'), body.get('request_id'))))
             case 'GET', ('archives', archive_id):
                 with app.ledger() as ledger:
                     return Reply(asdict(archive_read(ledger, path_integer(archive_id))))
